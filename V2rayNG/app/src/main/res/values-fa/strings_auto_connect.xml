@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="acc_auto_connect">اتصال به بهترین سرور</string>
+    <string name="auto_step_disconnect">در حال قطع اتصال…</string>
+    <string name="auto_step_update_sub">در حال آپدیت سابسکریپشن…</string>
+    <string name="auto_step_test">در حال تست ریل دیلی…</string>
+    <string name="auto_step_sort">در حال مرتب‌سازی بر اساس پینگ…</string>
+    <string name="auto_step_remove_invalid">در حال حذف کانفیگ‌های نامعتبر…</string>
+    <string name="auto_step_connect">در حال اتصال به سریع‌ترین سرور…</string>
+    <string name="auto_no_valid_server">هیچ سرور سالمی پیدا نشد</string>
+</resources>

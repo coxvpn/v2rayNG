@@ -86,12 +86,27 @@ jobs:
         distribution: 'temurin'
         java-version: '21'
 
-    - name: Decode Keystore
-      uses: timheuer/base64-to-file@v2.0.0
-      id: android_keystore
-      with:
-        fileName: "android_keystore.jks"
-        encodedString: ${{ secrets.APP_KEYSTORE_BASE64 }}
+    - name: Prepare keystore
+      env:
+        SECRET_KEYSTORE: ${{ secrets.APP_KEYSTORE_BASE64 }}
+        SECRET_STORE_PASS: ${{ secrets.APP_KEYSTORE_PASSWORD }}
+        SECRET_ALIAS: ${{ secrets.APP_KEYSTORE_ALIAS }}
+        SECRET_KEY_PASS: ${{ secrets.APP_KEY_PASSWORD }}
+      run: |
+        if [ -n "$SECRET_KEYSTORE" ]; then
+          echo "Using keystore from repository secrets"
+          printf '%s' "$SECRET_KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "KS_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          echo "KS_PASS=$SECRET_STORE_PASS" >> "$GITHUB_ENV"
+          echo "KS_ALIAS=$SECRET_ALIAS" >> "$GITHUB_ENV"
+          echo "KS_KEY_PASS=$SECRET_KEY_PASS" >> "$GITHUB_ENV"
+        else
+          echo "No signing secrets found, using the built-in ci/release.jks"
+          echo "KS_FILE=${{ github.workspace }}/ci/release.jks" >> "$GITHUB_ENV"
+          echo "KS_PASS=android-ci-pass" >> "$GITHUB_ENV"
+          echo "KS_ALIAS=ci" >> "$GITHUB_ENV"
+          echo "KS_KEY_PASS=android-ci-pass" >> "$GITHUB_ENV"
+        fi
 
     - name: Build APK
       run: |
@@ -99,8 +114,12 @@ jobs:
         echo "sdk.dir=${ANDROID_HOME}" > local.properties
         chmod 755 gradlew
         ./gradlew licenseFdroidReleaseReport -PNDK_VERSION="$NDK_VERSION"
-        ./gradlew assembleRelease -PNDK_VERSION="$NDK_VERSION" -Pandroid.injected.signing.store.file=${{ steps.android_keystore.outputs.filePath }} -Pandroid.injected.signing.store.password=${{ secrets.APP_KEYSTORE_PASSWORD }} -Pandroid.injected.signing.key.alias=${{ secrets.APP_KEYSTORE_ALIAS }} -Pandroid.injected.signing.key.password=${{ secrets.APP_KEY_PASSWORD }}
-    
+        ./gradlew assembleRelease -PNDK_VERSION="$NDK_VERSION" \
+          -Pandroid.injected.signing.store.file="$KS_FILE" \
+          -Pandroid.injected.signing.store.password="$KS_PASS" \
+          -Pandroid.injected.signing.key.alias="$KS_ALIAS" \
+          -Pandroid.injected.signing.key.password="$KS_KEY_PASS"
+
     - name: Upload arm64-v8a APK
       uses: actions/upload-artifact@v7
       if: ${{  success() }}
@@ -129,36 +148,28 @@ jobs:
         name: universal-apk
         path: ${{ github.workspace }}/V2rayNG/app/build/outputs/apk/*/release/*universal*.apk
 
-  sign-and-release:
+  release:
     needs: build
-    runs-on: ubuntu-26.04
-    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    runs-on: ubuntu-latest
     permissions:
-      contents: write # upload-release-action uploads the APKs, their signatures and the public key to the release
-
+      contents: write
     steps:
       - name: Download APK artifacts
         uses: actions/download-artifact@v8
         with:
           path: release
 
-      - name: Sign APK files
+      - name: Collect APK files
         run: |
-          printf '%s' "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --batch --import
-          KEY=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')
           mkdir -p release-files
+          find release -type f -name '*.apk' -exec cp {} release-files/ \;
+          ls -la release-files
 
-          find release -type f -name '*.apk' | while read apk; do
-            cp "$apk" release-files/
-            gpg --batch --yes --local-user "$KEY" --detach-sign --output "release-files/$(basename "$apk").sig" "$apk"
-          done
-
-          gpg --armor --export "$KEY" > release-files/v2rayN-public-key.asc
-
-      - name: Upload APKs, signatures and public key to release
-        uses: svenstaro/upload-release-action@v2
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
         with:
-          file: release-files/*
-          tag: ${{ inputs.release_tag }}
-          file_glob: true
+          tag_name: ${{ inputs.release_tag != '' && inputs.release_tag || format('build-{0}', github.run_number) }}
+          name: ${{ inputs.release_tag != '' && inputs.release_tag || format('Build {0}', github.run_number) }}
+          target_commitish: ${{ github.sha }}
+          files: release-files/*.apk
           prerelease: true

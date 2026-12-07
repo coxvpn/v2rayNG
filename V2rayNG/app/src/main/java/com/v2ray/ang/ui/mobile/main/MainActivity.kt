@@ -125,6 +125,7 @@ open class MainActivity : HelperBaseComponentActivity() {
         when (action) {
             MainAction.ToggleService -> handleFabAction()
             MainAction.TestCurrentServer -> handleLayoutTestClick()
+            MainAction.AutoConnectBest -> mainViewModel.autoConnectBest { requestServiceStart() }
             MainAction.ImportQRcode -> importQRcode()
             MainAction.ImportConfigLocal -> importConfigLocal()
             is MainAction.ImportManually -> importManually(action.type)

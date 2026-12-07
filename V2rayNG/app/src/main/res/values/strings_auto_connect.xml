@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="acc_auto_connect">Connect to the best server</string>
+    <string name="auto_step_disconnect">Disconnecting…</string>
+    <string name="auto_step_update_sub">Updating subscriptions…</string>
+    <string name="auto_step_test">Testing real delay…</string>
+    <string name="auto_step_sort">Sorting by delay…</string>
+    <string name="auto_step_remove_invalid">Removing invalid configs…</string>
+    <string name="auto_step_connect">Connecting to the fastest server…</string>
+    <string name="auto_no_valid_server">No working server found</string>
+</resources>

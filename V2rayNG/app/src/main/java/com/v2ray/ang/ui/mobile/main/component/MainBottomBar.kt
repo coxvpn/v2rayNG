@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +54,7 @@ import com.v2ray.ang.ui.mobile.main.MainAction
 import kotlinx.coroutines.launch
 
 private val KNOB_SIZE = 56.dp
+private val AUTO_BUTTON_SIZE = 40.dp
 private val BAR_MAX_WIDTH = 480.dp
 private const val TEXT_MAX_SP = 14f
 private const val TEXT_MIN_SP = 10f
@@ -70,6 +72,7 @@ private const val TEXT_LINE_HEIGHT_FACTOR = 1.3f
 fun MainBottomBar(
     displayText: String,
     isRunning: Boolean,
+    isAutoConnecting: Boolean = false,
     isDarkTheme: Boolean,
     onAction: (MainAction) -> Unit,
     modifier: Modifier = Modifier
@@ -124,7 +127,7 @@ fun MainBottomBar(
                             .align(Alignment.CenterStart)
                             .fillMaxWidth()
                             // Room for the button on the right; absolute so it does not flip with the language.
-                            .absolutePadding(left = 20.dp, right = KNOB_SIZE + knobInset + 8.dp),
+                            .absolutePadding(left = 20.dp, right = KNOB_SIZE + knobInset + AUTO_BUTTON_SIZE + 16.dp),
                         contentAlignment = Alignment.CenterStart
                     ) {
                         // At most two lines of a fixed line height, shrinking the font if needed, so a longer
@@ -149,6 +152,32 @@ fun MainBottomBar(
                                 }
                             },
                             modifier = Modifier.semantics { contentDescription = displayText }
+                        )
+                    }
+                }
+                // One-tap "best server" button, placed to the left of the connect button.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = knobInset + KNOB_SIZE + 8.dp)
+                        .size(AUTO_BUTTON_SIZE)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .clickable { onAction(MainAction.AutoConnectBest) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isAutoConnecting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_flash_on_24dp),
+                            contentDescription = stringResource(R.string.acc_auto_connect),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                 }

@@ -1,6 +1,7 @@
 package com.v2ray.ang.ui.mobile.main
 
 import android.graphics.Bitmap
+import androidx.annotation.StringRes
 import com.v2ray.ang.dto.ConnectionTestResult
 import com.v2ray.ang.dto.GroupMapItem
 import com.v2ray.ang.dto.LocateTarget
@@ -15,6 +16,8 @@ sealed interface MainStatus {
     data object Testing : MainStatus
     data class TestProgress(val progress: String) : MainStatus
     data class ConnectionTest(val result: ConnectionTestResult) : MainStatus
+    /** A step of the one-tap "connect to the best server" flow. */
+    data class AutoStep(@StringRes val resId: Int) : MainStatus
 }
 
 /**
@@ -26,6 +29,7 @@ data class MainUiState(
     val selectedGuid: String? = null,
     val isRunning: Boolean = false,
     val isTesting: Boolean = false,
+    val isAutoConnecting: Boolean = false,
     val status: MainStatus = MainStatus.Disconnected,
     val searchQuery: String = "",
     val locateTarget: LocateTarget? = null,
@@ -50,6 +54,7 @@ sealed interface MainAction {
     data object SortByTestResults : MainAction
     data object UpdateSubscriptions : MainAction
     data object ExportAll : MainAction
+    data object AutoConnectBest : MainAction
 
     data object ImportQRcode : MainAction
     data object ImportClipboard : MainAction

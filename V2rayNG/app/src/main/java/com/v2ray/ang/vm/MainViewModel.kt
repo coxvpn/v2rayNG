@@ -15,6 +15,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
+import com.v2ray.ang.core.LauncherManager
 import com.v2ray.ang.dto.ConnectionTestResult
 import com.v2ray.ang.dto.GroupMapItem
 import com.v2ray.ang.dto.LocateTarget
@@ -57,6 +58,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -64,6 +66,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.PatternSyntaxException
@@ -338,6 +341,7 @@ class MainViewModel(
         )
 
         is MainStatus.ConnectionTest -> formatConnectionTestResult(status.result)
+        is MainStatus.AutoStep -> getString(status.resId)
     }
 
     private fun formatConnectionTestResult(result: ConnectionTestResult): String {
@@ -417,6 +421,7 @@ class MainViewModel(
             }
 
             MainAction.Exit,
+            MainAction.AutoConnectBest,
             MainAction.ToggleService,
             MainAction.TestCurrentServer,
             MainAction.ImportQRcode,
@@ -928,6 +933,118 @@ class MainViewModel(
         }
     }
 
+
+    // ---------- One-tap "connect to the best server" ----------
+    private var autoConnectJob: Job? = null
+
+    /**
+     * Runs, in order: disconnect -> update subscriptions -> real-delay test -> sort by result ->
+     * remove invalid configs -> select the fastest server.
+     *
+     * [onReadyToConnect] is invoked on the main thread once the fastest server is selected; the
+     * Activity uses it to start the service (it may need to ask for the VPN permission).
+     * Calling this again while the flow is running cancels it.
+     */
+    fun autoConnectBest(onReadyToConnect: () -> Unit) {
+        if (autoConnectJob?.isActive == true) {
+            autoConnectJob?.cancel()
+            return
+        }
+        autoConnectJob = viewModelScope.launch {
+            _uiState.update { it.copy(isAutoConnecting = true) }
+            try {
+                val bestGuid = runAutoConnectSteps()
+                if (bestGuid != null) {
+                    setAutoStep(R.string.auto_step_connect)
+                    onReadyToConnect()
+                }
+            } catch (cancelled: CancellationException) {
+                cancelAllPing()
+                throw cancelled
+            } catch (e: Exception) {
+                LogUtil.e(AppConfig.TAG, "Auto connect failed", e)
+                toastError(R.string.toast_failure)
+            } finally {
+                _uiState.update { it.copy(isAutoConnecting = false) }
+                resetTestStatus()
+            }
+        }
+    }
+
+    private fun setAutoStep(resId: Int) {
+        _uiState.update { it.copy(status = MainStatus.AutoStep(resId)) }
+    }
+
+    /** @return the GUID of the selected fastest server, or null if the flow stopped early. */
+    private suspend fun runAutoConnectSteps(): String? {
+        // 1) Disconnect, so that every following network request goes out directly.
+        if (uiState.value.isRunning) {
+            setAutoStep(R.string.auto_step_disconnect)
+            LauncherManager.stopService(app)
+            withTimeoutOrNull(AUTO_STOP_TIMEOUT_MS) { uiState.first { !it.isRunning } }
+                ?: run { toastError(R.string.toast_failure); return null }
+            delay(AUTO_AFTER_STOP_DELAY_MS) // let the VPN interface go away
+        }
+
+        // 2) Update subscriptions (waits until the update has finished).
+        setAutoStep(R.string.auto_step_update_sub)
+        val subscriptionUpdated = CompletableDeferred<Unit>()
+        SubscriptionUpdateViewModel(app).updateSubscriptionsOnly(
+            subId = uiState.value.selectedGroupId.ifEmpty { null },
+            onLoadingStateChanged = { loading ->
+                setLoading(loading)
+                if (!loading) subscriptionUpdated.complete(Unit)
+            },
+            onUpdated = { refreshSelectedGuid() }
+        )
+        subscriptionUpdated.await()
+        // Reload the freshly downloaded servers, the test below works on the loaded list.
+        setupGroupTab(forceRefresh = true).join()
+
+        if (currentServers().isEmpty()) {
+            toastError(R.string.auto_no_valid_server)
+            return null
+        }
+
+        // 3) Real delay test of the whole group; wait until it has finished.
+        setAutoStep(R.string.auto_step_test)
+        testAllRealPing()
+        val finished = withTimeoutOrNull(AUTO_TEST_TIMEOUT_MS) { uiState.first { !it.isTesting } }
+        if (finished == null) {
+            cancelAllPing()
+            toastError(R.string.toast_failure)
+            return null
+        }
+        reloadJob?.join() // the reload started when the test finished must not overwrite later steps
+
+        // 4) Sort by test result, 5) remove invalid configs.
+        val groupId = uiState.value.selectedGroupId
+        setAutoStep(R.string.auto_step_sort)
+        withContext(ioDispatcher) { sortByTestResultsInternal() }
+        setAutoStep(R.string.auto_step_remove_invalid)
+        withContext(ioDispatcher) { removeInvalidServerInternal() }
+        cacheMutex.withLock { groupDataCache.clear() }
+        setupGroupTab(forceRefresh = true).join()
+
+        // 6) The fastest server = the lowest positive delay, read straight from storage.
+        val bestGuid = withContext(ioDispatcher) {
+            getServerGuidList(groupId)
+                .mapNotNull { guid ->
+                    val delayMillis = decodeAffiliationInfo(guid)?.testDelayMillis ?: 0L
+                    if (delayMillis > 0L) guid to delayMillis else null
+                }
+                .minByOrNull { it.second }
+                ?.first
+        }
+        if (bestGuid == null) {
+            toastError(R.string.auto_no_valid_server)
+            return null
+        }
+        updateSelectedGuid(bestGuid)
+        _uiState.update { it.copy(locateTarget = LocateTarget(groupId, bestGuid)) }
+        return bestGuid
+    }
+
     // ---------- Testing ----------
     fun cancelAllPing() {
         bulkTestJob?.cancel()
@@ -1201,5 +1318,8 @@ class MainViewModel(
     private companion object {
         const val SEARCH_QUERY_KEY = "main_search_query"
         const val TEST_RESULT_FLUSH_INTERVAL_MS = 500L
+        const val AUTO_STOP_TIMEOUT_MS = 8_000L
+        const val AUTO_AFTER_STOP_DELAY_MS = 800L
+        const val AUTO_TEST_TIMEOUT_MS = 5 * 60_000L
     }
 }

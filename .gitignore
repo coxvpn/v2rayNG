@@ -68,3 +68,6 @@ V2rayNG/app/google-services.json
 # Ignore OS-specific files
 Thumbs.db
 .DS_Store
+
+# CI signing keystore (personal fork, committed on purpose)
+!ci/release.jks
