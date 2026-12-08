@@ -31,10 +31,14 @@ import com.v2ray.ang.extension.isComplexType
 import com.v2ray.ang.extension.matchesPattern
 import com.v2ray.ang.extension.serializable
 import com.v2ray.ang.handler.AngConfigManager
+import com.v2ray.ang.handler.AutoConnectPrefs
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.SubscriptionUpdater
 import com.v2ray.ang.helper.MessageHelper
+import com.v2ray.ang.ui.mobile.main.AutoConnectSettings
+import com.v2ray.ang.ui.mobile.main.AutoOptionsDialogState
+import com.v2ray.ang.ui.mobile.main.AutoRegionOption
 import com.v2ray.ang.ui.mobile.main.MainAction
 import com.v2ray.ang.ui.mobile.main.MainServiceEvent
 import com.v2ray.ang.ui.mobile.main.MainStatus
@@ -44,6 +48,7 @@ import com.v2ray.ang.ui.mobile.main.component.ServerGroupUiState
 import com.v2ray.ang.ui.mobile.main.component.ServerRowUiModel
 import com.v2ray.ang.ui.mobile.main.component.buildServerRowUiModel
 import com.v2ray.ang.util.LogUtil
+import com.v2ray.ang.util.RegionUtil
 import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -188,6 +193,7 @@ class MainViewModel(
             selectedGroupId = getSelectedSubscriptionId(),
             selectedGuid = getSelectServer(),
             confirmRemove = getConfirmRemove(),
+            autoSettings = loadAutoConnectSettings(),
             doubleColumnDisplay = getDoubleColumnDisplay(),
             searchQuery = savedStateHandle[SEARCH_QUERY_KEY] ?: ""
         )
@@ -261,6 +267,7 @@ class MainViewModel(
             is MainServiceEvent.MeasureConfigSuccess -> {
                 val request = testRequests.bulk?.takeIf { it.id == event.requestId } ?: return
                 queueTestResult(event.result, request)
+                autoEarlyStop?.onDelay(event.result.delayMillis)
             }
 
             is MainServiceEvent.MeasureConfigNotify -> {
@@ -415,6 +422,10 @@ class MainViewModel(
                 val bitmap = share2QRCode(action.guid)
                 _uiState.update { it.copy(shareQRCodeBitmap = bitmap) }
             }
+
+            MainAction.OpenAutoConnectOptions -> openAutoConnectOptions()
+            MainAction.DismissAutoConnectOptions -> _uiState.update { it.copy(autoOptionsDialog = null) }
+            is MainAction.SaveAutoConnectOptions -> saveAutoConnectOptions(action.settings)
 
             MainAction.DismissQRCodeDialog -> {
                 _uiState.update { it.copy(shareQRCodeBitmap = null) }
@@ -975,8 +986,43 @@ class MainViewModel(
         _uiState.update { it.copy(status = MainStatus.AutoStep(resId)) }
     }
 
+    private fun loadAutoConnectSettings() = AutoConnectPrefs.load()
+
+    private fun saveAutoConnectOptions(settings: AutoConnectSettings) {
+        AutoConnectPrefs.save(settings)
+        _uiState.update { it.copy(autoSettings = settings, autoOptionsDialog = null) }
+    }
+
+    private fun regionCodeOf(server: ServersCache): String =
+        RegionUtil.countryCodeOf(server.profile.remarks).orEmpty()
+
+    private fun openAutoConnectOptions() {
+        val regions = currentServers()
+            .groupBy { regionCodeOf(it) }
+            .map { (code, list) ->
+                val name = if (code.isEmpty()) "" else "${RegionUtil.flagOf(code)} ${RegionUtil.displayName(code)}"
+                AutoRegionOption(code, name, list.size)
+            }
+            .sortedWith(compareBy({ it.code.isEmpty() }, { -it.count }))
+        _uiState.update { it.copy(autoOptionsDialog = AutoOptionsDialogState(regions, it.autoSettings)) }
+    }
+
+    /** Counts working servers while the test runs, so the test can stop once enough have answered. */
+    private class AutoEarlyStop(private val target: Int) {
+        val reached = CompletableDeferred<Unit>()
+        private var healthy = 0
+
+        fun onDelay(delayMillis: Long) {
+            if (delayMillis > 0L && ++healthy >= target) reached.complete(Unit)
+        }
+    }
+
+    private var autoEarlyStop: AutoEarlyStop? = null
+
     /** @return the GUID of the selected fastest server, or null if the flow stopped early. */
     private suspend fun runAutoConnectSteps(): String? {
+        val settings = uiState.value.autoSettings
+
         // 1) Disconnect, so that every following network request goes out directly.
         if (uiState.value.isRunning) {
             setAutoStep(R.string.auto_step_disconnect)
@@ -986,52 +1032,78 @@ class MainViewModel(
             delay(AUTO_AFTER_STOP_DELAY_MS) // let the VPN interface go away
         }
 
-        // 2) Update subscriptions (waits until the update has finished).
-        setAutoStep(R.string.auto_step_update_sub)
-        val subscriptionUpdated = CompletableDeferred<Unit>()
-        SubscriptionUpdateViewModel(app).updateSubscriptionsOnly(
-            subId = uiState.value.selectedGroupId.ifEmpty { null },
-            onLoadingStateChanged = { loading ->
-                setLoading(loading)
-                if (!loading) subscriptionUpdated.complete(Unit)
-            },
-            onUpdated = { refreshSelectedGuid() }
-        )
-        subscriptionUpdated.await()
-        // Reload the freshly downloaded servers, the test below works on the loaded list.
-        setupGroupTab(forceRefresh = true).join()
+        // 2) Update subscriptions (optional). A slow subscription server must not block the whole
+        //    flow, so after the time limit we carry on with the servers we already have.
+        if (settings.updateSubscription) {
+            setAutoStep(R.string.auto_step_update_sub)
+            val subscriptionUpdated = CompletableDeferred<Unit>()
+            SubscriptionUpdateViewModel(app).updateSubscriptionsOnly(
+                subId = uiState.value.selectedGroupId.ifEmpty { null },
+                onLoadingStateChanged = { loading ->
+                    setLoading(loading)
+                    if (!loading) subscriptionUpdated.complete(Unit)
+                },
+                onUpdated = { refreshSelectedGuid() }
+            )
+            withTimeoutOrNull(AUTO_UPDATE_TIMEOUT_MS) { subscriptionUpdated.await() }
+            setupGroupTab(forceRefresh = true).join()
+        }
 
-        if (currentServers().isEmpty()) {
-            toastError(R.string.auto_no_valid_server)
+        // 3) Only test the servers of the chosen regions (all of them when none is chosen).
+        val candidateGuids = currentServers()
+            .filter { settings.regions.isEmpty() || regionCodeOf(it) in settings.regions }
+            .map { it.guid }
+        if (candidateGuids.isEmpty()) {
+            toastError(if (settings.regions.isEmpty()) R.string.auto_no_valid_server else R.string.auto_no_servers_in_region)
             return null
         }
 
-        // 3) Real delay test of the whole group; wait until it has finished.
+        // 4) Real delay test; stop as soon as the first N working servers have answered.
         setAutoStep(R.string.auto_step_test)
-        testAllRealPing()
-        val finished = withTimeoutOrNull(AUTO_TEST_TIMEOUT_MS) { uiState.first { !it.isTesting } }
-        if (finished == null) {
-            cancelAllPing()
-            toastError(R.string.toast_failure)
-            return null
+        val earlyStop = if (settings.targetCount > 0) AutoEarlyStop(settings.targetCount) else null
+        autoEarlyStop = earlyStop
+        testAllRealPing(onlyGuids = candidateGuids.toHashSet())
+        val finished = CompletableDeferred<Unit>()
+        val watchers = mutableListOf<Job>()
+        // Started after testAllRealPing(), which is what switches isTesting on.
+        watchers += viewModelScope.launch {
+            uiState.first { !it.isTesting }
+            finished.complete(Unit)
         }
-        reloadJob?.join() // the reload started when the test finished must not overwrite later steps
+        earlyStop?.let { stop ->
+            watchers += viewModelScope.launch {
+                stop.reached.await()
+                finished.complete(Unit)
+            }
+        }
+        try {
+            if (withTimeoutOrNull(AUTO_TEST_TIMEOUT_MS) { finished.await() } == null) {
+                cancelAllPing()
+                toastError(R.string.toast_failure)
+                return null
+            }
+            // Enough working servers: stop testing the rest. Finished results are already saved.
+            if (uiState.value.isTesting) cancelAllPing()
+        } finally {
+            autoEarlyStop = null
+            watchers.forEach { it.cancel() }
+        }
+        reloadJob?.join() // the reload started when a full test finishes must not overwrite later steps
 
-        // 4) Sort by test result, 5) remove invalid configs.
+        // 5) Sort by test result, then remove the invalid ones among the servers we tested.
         val groupId = uiState.value.selectedGroupId
         setAutoStep(R.string.auto_step_sort)
         withContext(ioDispatcher) { sortByTestResultsInternal() }
         setAutoStep(R.string.auto_step_remove_invalid)
-        withContext(ioDispatcher) { removeInvalidServerInternal() }
+        withContext(ioDispatcher) { candidateGuids.forEach { removeInvalidServer(it) } }
         cacheMutex.withLock { groupDataCache.clear() }
         setupGroupTab(forceRefresh = true).join()
 
         // 6) The fastest server = the lowest positive delay, read straight from storage.
         val bestGuid = withContext(ioDispatcher) {
-            getServerGuidList(groupId)
+            candidateGuids
                 .mapNotNull { guid ->
-                    val delayMillis = decodeAffiliationInfo(guid)?.testDelayMillis ?: 0L
-                    if (delayMillis > 0L) guid to delayMillis else null
+                    decodeAffiliationInfo(guid)?.testDelayMillis?.takeIf { it > 0L }?.let { guid to it }
                 }
                 .minByOrNull { it.second }
                 ?.first
@@ -1066,10 +1138,12 @@ class MainViewModel(
         }
     }
 
-    fun testAllRealPing(onlyTcp: Boolean = false) {
+    fun testAllRealPing(onlyTcp: Boolean = false, onlyGuids: Set<String>? = null) {
         cancelAllPing()
         val groupId = uiState.value.selectedGroupId
-        val servers = currentServers()
+        val servers = currentServers().let { all ->
+            if (onlyGuids == null) all else all.filter { it.guid in onlyGuids }
+        }
         if (servers.isEmpty()) {
             return
         }
@@ -1090,7 +1164,7 @@ class MainViewModel(
         val message = TestServiceMessage(
             key = AppConfig.MSG_MEASURE_CONFIG_START,
             subscriptionId = groupId,
-            serverGuids = if (uiState.value.searchQuery.isNotEmpty()) serverGuids else emptyList(),
+            serverGuids = if (uiState.value.searchQuery.isNotEmpty() || onlyGuids != null) serverGuids else emptyList(),
             onlyTcp = onlyTcp
         )
         _uiState.update {
@@ -1321,5 +1395,6 @@ class MainViewModel(
         const val AUTO_STOP_TIMEOUT_MS = 8_000L
         const val AUTO_AFTER_STOP_DELAY_MS = 800L
         const val AUTO_TEST_TIMEOUT_MS = 5 * 60_000L
+        const val AUTO_UPDATE_TIMEOUT_MS = 25_000L
     }
 }

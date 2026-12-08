@@ -3,7 +3,9 @@ package com.v2ray.ang.ui.mobile.main.component
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.absolutePadding
@@ -68,6 +70,7 @@ private const val TEXT_LINE_HEIGHT_FACTOR = 1.3f
  * in LTR, right in RTL, next to the button). Tapping the track tests the current server. On wide
  * screens the bar is capped at [BAR_MAX_WIDTH] and centered.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MainBottomBar(
     displayText: String,
@@ -163,7 +166,10 @@ fun MainBottomBar(
                         .size(AUTO_BUTTON_SIZE)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primaryContainer)
-                        .clickable { onAction(MainAction.AutoConnectBest) },
+                        .combinedClickable(
+                            onClick = { onAction(MainAction.AutoConnectBest) },
+                            onLongClick = { onAction(MainAction.OpenAutoConnectOptions) }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     if (isAutoConnecting) {

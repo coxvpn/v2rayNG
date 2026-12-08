@@ -20,6 +20,21 @@ sealed interface MainStatus {
     data class AutoStep(@StringRes val resId: Int) : MainStatus
 }
 
+/** Options of the one-tap "connect to the best server" flow. Empty [regions] means every region. */
+data class AutoConnectSettings(
+    val regions: Set<String> = emptySet(),
+    val targetCount: Int = 5, // stop testing after this many working servers; 0 = test all
+    val updateSubscription: Boolean = true,
+)
+
+/** A region found in the current group. [code] is empty for servers without a flag. */
+data class AutoRegionOption(val code: String, val name: String, val count: Int)
+
+data class AutoOptionsDialogState(
+    val regions: List<AutoRegionOption>,
+    val settings: AutoConnectSettings,
+)
+
 /**
  * Main UI state
  */
@@ -30,6 +45,8 @@ data class MainUiState(
     val isRunning: Boolean = false,
     val isTesting: Boolean = false,
     val isAutoConnecting: Boolean = false,
+    val autoSettings: AutoConnectSettings = AutoConnectSettings(),
+    val autoOptionsDialog: AutoOptionsDialogState? = null,
     val status: MainStatus = MainStatus.Disconnected,
     val searchQuery: String = "",
     val locateTarget: LocateTarget? = null,
@@ -55,6 +72,9 @@ sealed interface MainAction {
     data object UpdateSubscriptions : MainAction
     data object ExportAll : MainAction
     data object AutoConnectBest : MainAction
+    data object OpenAutoConnectOptions : MainAction
+    data object DismissAutoConnectOptions : MainAction
+    data class SaveAutoConnectOptions(val settings: AutoConnectSettings) : MainAction
 
     data object ImportQRcode : MainAction
     data object ImportClipboard : MainAction

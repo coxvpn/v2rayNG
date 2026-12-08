@@ -8,4 +8,13 @@
     <string name="auto_step_remove_invalid">در حال حذف کانفیگ‌های نامعتبر…</string>
     <string name="auto_step_connect">در حال اتصال به سریع‌ترین سرور…</string>
     <string name="auto_no_valid_server">هیچ سرور سالمی پیدا نشد</string>
+    <string name="auto_options_title">تنظیمات اتصال خودکار</string>
+    <string name="auto_options_count">توقف تست بعد از N سرور سالم اول</string>
+    <string name="auto_options_all">همه</string>
+    <string name="auto_options_update_sub">اول سابسکریپشن آپدیت شود</string>
+    <string name="auto_options_regions">مناطق (بدون انتخاب = همه)</string>
+    <string name="auto_options_save">ذخیره</string>
+    <string name="auto_region_other">سایر (بدون پرچم)</string>
+    <string name="auto_no_servers_in_region">سروری در مناطق انتخاب‌شده نیست</string>
+    <string name="auto_tile_name">بهترین سرور</string>
 </resources>

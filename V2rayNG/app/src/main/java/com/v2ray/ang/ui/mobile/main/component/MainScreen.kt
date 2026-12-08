@@ -134,6 +134,14 @@ fun MainScreen(
             onRemove = removeServer,
         )
     }
+    uiState.autoOptionsDialog?.let { dialogState ->
+        AutoConnectOptionsDialog(
+            state = dialogState,
+            onDismiss = { onAction(MainAction.DismissAutoConnectOptions) },
+            onSave = { onAction(MainAction.SaveAutoConnectOptions(it)) }
+        )
+    }
+
     if (shareQRCodeBitmap != null) {
         QRCodeDialog(bitmap = shareQRCodeBitmap, onDismiss = { onAction(MainAction.DismissQRCodeDialog) })
     }
