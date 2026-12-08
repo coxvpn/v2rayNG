@@ -17,4 +17,14 @@
     <string name="auto_region_other">سایر (بدون پرچم)</string>
     <string name="auto_no_servers_in_region">سروری در مناطق انتخاب‌شده نیست</string>
     <string name="auto_tile_name">بهترین سرور</string>
+    <string name="nav_home">خانه</string>
+    <string name="nav_configs">کانفیگ‌ها</string>
+    <string name="home_remaining">مانده</string>
+    <string name="home_used_of">مصرف %1$s از %2$s</string>
+    <string name="home_expire_days">%1$d روز مانده</string>
+    <string name="home_expires_today">امروز منقضی می‌شود</string>
+    <string name="home_expired">منقضی شده</string>
+    <string name="home_no_usage">هنوز اطلاعات ترافیک نیست. سابسکریپشن را آپدیت کنید.</string>
+    <string name="home_no_server">سروری انتخاب نشده</string>
+    <string name="home_hint">برای تست سرور روی وضعیت بزنید. برای تنظیمات، رعد را نگه دارید.</string>
 </resources>

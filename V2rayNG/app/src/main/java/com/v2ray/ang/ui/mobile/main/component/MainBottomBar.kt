@@ -55,8 +55,8 @@ import com.v2ray.ang.ui.mobile.compose.colorFabInactiveLight
 import com.v2ray.ang.ui.mobile.main.MainAction
 import kotlinx.coroutines.launch
 
-private val KNOB_SIZE = 56.dp
-private val AUTO_BUTTON_SIZE = 40.dp
+private val KNOB_SIZE = 68.dp
+private val AUTO_BUTTON_SIZE = 52.dp
 private val BAR_MAX_WIDTH = 480.dp
 private const val TEXT_MAX_SP = 14f
 private const val TEXT_MIN_SP = 10f
@@ -76,6 +76,7 @@ fun MainBottomBar(
     displayText: String,
     isRunning: Boolean,
     isAutoConnecting: Boolean = false,
+    applyNavigationInsets: Boolean = true,
     isDarkTheme: Boolean,
     onAction: (MainAction) -> Unit,
     modifier: Modifier = Modifier
@@ -104,7 +105,7 @@ fun MainBottomBar(
             // instead of stretching across the whole screen.
             .widthIn(max = BAR_MAX_WIDTH)
             .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.navigationBars)
+            .then(if (applyNavigationInsets) Modifier.windowInsetsPadding(WindowInsets.navigationBars) else Modifier)
             .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp)
     ) {
         // Forced left-to-right so that the button stays on the physical right edge in every language;
@@ -174,8 +175,8 @@ fun MainBottomBar(
                 ) {
                     if (isAutoConnecting) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(28.dp),
+                            strokeWidth = 3.dp,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     } else {
@@ -183,7 +184,7 @@ fun MainBottomBar(
                             painter = painterResource(R.drawable.ic_flash_on_24dp),
                             contentDescription = stringResource(R.string.acc_auto_connect),
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(28.dp)
                         )
                     }
                 }
@@ -216,7 +217,7 @@ fun MainBottomBar(
                         ),
                         tint = Color.White,
                         modifier = Modifier
-                            .size(24.dp)
+                            .size(30.dp)
                             .graphicsLayer { rotationZ = rotationAnim.value }
                     )
                 }

@@ -10,6 +10,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Text
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
@@ -30,9 +34,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.v2ray.ang.R
 import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.ui.mobile.compose.LocalDarkTheme
 import com.v2ray.ang.ui.mobile.compose.QRCodeDialog
 import com.v2ray.ang.ui.mobile.compose.SubscriptionUpdateDialog
@@ -77,6 +85,25 @@ fun MainScreen(
         } else {
             onAction(MainAction.RemoveServer(guid))
         }
+    }
+
+    // 0 = home (remaining traffic and the big buttons), 1 = the list of configs.
+    var page by rememberSaveable { mutableIntStateOf(PAGE_HOME) }
+
+    // Subscription account info and the selected server's name for the home page. Re-read when a
+    // subscription update, a test or the best-server flow changes something.
+    val homeUsage = remember(uiState.selectedGroupId, groups, isLoading, uiState.isAutoConnecting) {
+        val subIds = if (uiState.selectedGroupId.isNotEmpty()) listOf(uiState.selectedGroupId) else MmkvManager.decodeSubsList()
+        subIds.firstNotNullOfOrNull { id ->
+            MmkvManager.decodeSubscription(id)?.let { sub ->
+                sub.usageInfo?.let { info ->
+                    HomeUsage(sub.remarks, info.used, info.total, info.expire)
+                }
+            }
+        }
+    }
+    val homeServerName = remember(selectedGuid, isLoading, isRunning) {
+        selectedGuid?.let { MmkvManager.decodeServerConfig(it)?.remarks }
     }
 
     val pagerState = rememberPagerState(
@@ -171,7 +198,7 @@ fun MainScreen(
         Scaffold(
             contentWindowInsets = ScaffoldDefaults.contentWindowInsets,
             topBar = {
-                MainTopBar(
+                if (page == PAGE_CONFIGS) MainTopBar(
                     isLoading = isLoading,
                     showSearch = showSearch,
                     searchQuery = searchQuery,
@@ -198,14 +225,41 @@ fun MainScreen(
                             MainMoreMenuAction.UpdateSubscriptionsMore -> showSubscriptionUpdateDialog = true
                         }
                     }
-                )
+                ) else MainHomeTopBar(onMenuClick = { scope.launch { drawerState.open() } })
+            },
+            bottomBar = {
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = page == PAGE_HOME,
+                        onClick = { page = PAGE_HOME },
+                        icon = { Icon(painterResource(R.drawable.ic_home_24dp), contentDescription = null) },
+                        label = { Text(stringResource(R.string.nav_home)) }
+                    )
+                    NavigationBarItem(
+                        selected = page == PAGE_CONFIGS,
+                        onClick = { page = PAGE_CONFIGS },
+                        icon = { Icon(painterResource(R.drawable.ic_list_24dp), contentDescription = null) },
+                        label = { Text(stringResource(R.string.nav_configs)) }
+                    )
+                }
             },
             floatingActionButton = {},
         ) { innerPadding ->
             val layoutDirection = LocalLayoutDirection.current
             val bottomBarHeight = with(LocalDensity.current) { bottomBarHeightPx.toDp() }
 
-            Box(Modifier.fillMaxSize()) {
+            if (page == PAGE_HOME) {
+                MainHomePage(
+                    displayText = displayText,
+                    serverName = homeServerName,
+                    usage = homeUsage,
+                    isRunning = isRunning,
+                    isAutoConnecting = uiState.isAutoConnecting,
+                    isDarkTheme = isDarkTheme,
+                    onAction = onAction,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            } else Box(Modifier.fillMaxSize().padding(bottom = innerPadding.calculateBottomPadding())) {
                 if (groups.isNotEmpty()) {
                     Column(
                         modifier = Modifier
@@ -272,6 +326,7 @@ fun MainScreen(
                     displayText = displayText,
                     isRunning = isRunning,
                     isAutoConnecting = uiState.isAutoConnecting,
+                    applyNavigationInsets = false,
                     isDarkTheme = isDarkTheme,
                     onAction = onAction,
                     modifier = Modifier
@@ -282,3 +337,6 @@ fun MainScreen(
         }
     }
 }
+
+private const val PAGE_HOME = 0
+private const val PAGE_CONFIGS = 1
