@@ -17,14 +17,4 @@
     <string name="auto_region_other">Other (no flag)</string>
     <string name="auto_no_servers_in_region">No servers in the selected regions</string>
     <string name="auto_tile_name">Best server</string>
-    <string name="nav_home">Home</string>
-    <string name="nav_configs">Configs</string>
-    <string name="home_remaining">Remaining</string>
-    <string name="home_used_of">Used %1$s of %2$s</string>
-    <string name="home_expire_days">%1$d days left</string>
-    <string name="home_expires_today">Expires today</string>
-    <string name="home_expired">Expired</string>
-    <string name="home_no_usage">No traffic info yet. Update the subscription to get it.</string>
-    <string name="home_no_server">No server selected</string>
-    <string name="home_hint">Tap the status to test the server. Long-press the bolt for options.</string>
 </resources>
