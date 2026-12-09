@@ -120,6 +120,27 @@ jobs:
           -Pandroid.injected.signing.key.alias="$KS_ALIAS" \
           -Pandroid.injected.signing.key.password="$KS_KEY_PASS"
 
+    - name: Verify signature (sign again if an APK came out unsigned)
+      run: |
+        BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+        echo "Using build-tools: $BT"
+        for apk in V2rayNG/app/build/outputs/apk/playstore/release/*.apk; do
+          if "$BT/apksigner" verify "$apk" > /dev/null 2>&1; then
+            echo "Signed: $apk"
+          else
+            echo "NOT signed, signing now: $apk"
+            "$BT/zipalign" -f -p 4 "$apk" "$apk.aligned"
+            mv "$apk.aligned" "$apk"
+            "$BT/apksigner" sign \
+              --ks "$KS_FILE" \
+              --ks-pass "pass:$KS_PASS" \
+              --ks-key-alias "$KS_ALIAS" \
+              --key-pass "pass:$KS_KEY_PASS" \
+              "$apk"
+          fi
+          "$BT/apksigner" verify --print-certs "$apk" | head -n 3
+        done
+
     - name: Upload arm64-v8a APK
       uses: actions/upload-artifact@v7
       if: ${{  success() }}
