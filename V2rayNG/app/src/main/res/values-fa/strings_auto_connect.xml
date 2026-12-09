@@ -17,4 +17,8 @@
     <string name="auto_region_other">سایر (بدون پرچم)</string>
     <string name="auto_no_servers_in_region">سروری در مناطق انتخاب‌شده نیست</string>
     <string name="auto_tile_name">بهترین سرور</string>
+    <string name="usage_strip_traffic">%1$s مانده از %2$s</string>
+    <string name="usage_strip_days">%1$d روز مانده</string>
+    <string name="usage_strip_today">امروز منقضی می‌شود</string>
+    <string name="usage_strip_expired">منقضی شده</string>
 </resources>

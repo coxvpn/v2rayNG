@@ -114,7 +114,7 @@ jobs:
         echo "sdk.dir=${ANDROID_HOME}" > local.properties
         chmod 755 gradlew
         ./gradlew licenseFdroidReleaseReport -PNDK_VERSION="$NDK_VERSION"
-        ./gradlew assembleRelease -PNDK_VERSION="$NDK_VERSION" \
+        ./gradlew assemblePlaystoreRelease -PNDK_VERSION="$NDK_VERSION" \
           -Pandroid.injected.signing.store.file="$KS_FILE" \
           -Pandroid.injected.signing.store.password="$KS_PASS" \
           -Pandroid.injected.signing.key.alias="$KS_ALIAS" \

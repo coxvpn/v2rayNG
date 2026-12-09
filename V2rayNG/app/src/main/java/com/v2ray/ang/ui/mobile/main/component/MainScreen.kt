@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.ui.mobile.compose.LocalDarkTheme
 import com.v2ray.ang.ui.mobile.compose.QRCodeDialog
 import com.v2ray.ang.ui.mobile.compose.SubscriptionUpdateDialog
@@ -231,6 +232,15 @@ fun MainScreen(
                                     }
                                 }
                             )
+                        }
+
+                        // Remaining traffic and time of the subscription of the visible group (if it reports any).
+                        val usageGroupId = groups.getOrNull(pagerState.currentPage.coerceIn(0, groups.lastIndex))?.id.orEmpty()
+                        val subscriptionUsage = remember(usageGroupId, isLoading, groups) {
+                            if (usageGroupId.isEmpty()) null else MmkvManager.decodeSubscription(usageGroupId)?.usageInfo
+                        }
+                        subscriptionUsage?.let {
+                            SubscriptionUsageStrip(usage = it, onClick = { onAction(MainAction.UpdateSubscriptions) })
                         }
 
                         HorizontalPager(
