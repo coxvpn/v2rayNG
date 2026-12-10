@@ -21,4 +21,9 @@
     <string name="usage_strip_days">%1$d روز مانده</string>
     <string name="usage_strip_today">امروز منقضی می‌شود</string>
     <string name="usage_strip_expired">منقضی شده</string>
+    <string name="auto_step_starting">در حال شروع…</string>
+    <string name="auto_options_auto_switch">اگر اتصال قطع شد، خودکار سرور عوض شود</string>
+    <string name="auto_options_verify">۳ سرور برتر دوباره تست شود (کندتر، پایدارتر)</string>
+    <string name="auto_step_verify">در حال بررسی دوباره‌ی بهترین‌ها…</string>
+    <string name="auto_switch_lost">اتصال قطع شد. کاشی «بهترین سرور» را بزنید.</string>
 </resources>

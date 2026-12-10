@@ -2,6 +2,20 @@
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
         android:enabled="true"
+        android:icon="@drawable/ic_qu_auto_24dp"
+        android:shortcutDisabledMessage="@string/acc_auto_connect"
+        android:shortcutId="shortcuts_auto_connect"
+        android:shortcutLongLabel="@string/acc_auto_connect"
+        android:shortcutShortLabel="@string/auto_tile_name">
+
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.v2ray.ang.ui.shortcut.ScAutoConnectActivity"
+            android:targetPackage="com.v2ray.ang" />
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
         android:icon="@drawable/ic_qu_switch_24dp"
         android:shortcutDisabledMessage="@string/app_widget_name"
         android:shortcutId="shortcuts_switch"

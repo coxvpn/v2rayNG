@@ -21,4 +21,9 @@
     <string name="usage_strip_days">%1$d days left</string>
     <string name="usage_strip_today">Expires today</string>
     <string name="usage_strip_expired">Expired</string>
+    <string name="auto_step_starting">Starting…</string>
+    <string name="auto_options_auto_switch">Switch automatically if the connection drops</string>
+    <string name="auto_options_verify">Double-check the 3 best servers (slower, steadier)</string>
+    <string name="auto_step_verify">Double-checking the best servers…</string>
+    <string name="auto_switch_lost">Connection lost. Tap the Best server tile to switch.</string>
 </resources>

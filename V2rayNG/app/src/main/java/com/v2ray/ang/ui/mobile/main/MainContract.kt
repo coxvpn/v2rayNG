@@ -25,6 +25,8 @@ data class AutoConnectSettings(
     val regions: Set<String> = emptySet(),
     val targetCount: Int = 5, // stop testing after this many working servers; 0 = test all
     val updateSubscription: Boolean = true,
+    val autoSwitch: Boolean = false, // switch to another server by itself when the connection drops
+    val verifyTop: Boolean = false, // test the best three again and prefer the steadiest
 )
 
 /** A region found in the current group. [code] is empty for servers without a flag. */

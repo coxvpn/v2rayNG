@@ -32,6 +32,7 @@ import com.v2ray.ang.extension.matchesPattern
 import com.v2ray.ang.extension.serializable
 import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.AutoConnectPrefs
+import com.v2ray.ang.handler.BestServerPicker
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.SubscriptionUpdater
@@ -1019,6 +1020,48 @@ class MainViewModel(
 
     private var autoEarlyStop: AutoEarlyStop? = null
 
+    private suspend fun readTestDelays(guids: List<String>): Map<String, Long> = withContext(ioDispatcher) {
+        guids.associateWith { decodeAffiliationInfo(it)?.testDelayMillis ?: 0L }
+    }
+
+    /**
+     * Runs one real delay test over [guids] and waits for it.
+     * With [stopAfterHealthy] > 0 it stops once that many servers answered.
+     * @return false if the test did not finish in time.
+     */
+    private suspend fun runAutoTestRound(guids: List<String>, stopAfterHealthy: Int): Boolean {
+        val earlyStop = if (stopAfterHealthy > 0) AutoEarlyStop(stopAfterHealthy) else null
+        autoEarlyStop = earlyStop
+        testAllRealPing(onlyGuids = guids.toHashSet())
+        val finished = CompletableDeferred<Unit>()
+        val watchers = mutableListOf<Job>()
+        // Started after testAllRealPing(), which is what switches isTesting on.
+        watchers += viewModelScope.launch {
+            uiState.first { !it.isTesting }
+            finished.complete(Unit)
+        }
+        earlyStop?.let { stop ->
+            watchers += viewModelScope.launch {
+                stop.reached.await()
+                finished.complete(Unit)
+            }
+        }
+        try {
+            if (withTimeoutOrNull(AUTO_TEST_TIMEOUT_MS) { finished.await() } == null) {
+                cancelAllPing()
+                toastError(R.string.toast_failure)
+                return false
+            }
+            // Enough working servers: stop testing the rest. Finished results are already saved.
+            if (uiState.value.isTesting) cancelAllPing()
+        } finally {
+            autoEarlyStop = null
+            watchers.forEach { it.cancel() }
+        }
+        reloadJob?.join() // the reload started when a full test finishes must not overwrite later steps
+        return true
+    }
+
     /** @return the GUID of the selected fastest server, or null if the flow stopped early. */
     private suspend fun runAutoConnectSteps(): String? {
         val settings = uiState.value.autoSettings
@@ -1060,35 +1103,28 @@ class MainViewModel(
 
         // 4) Real delay test; stop as soon as the first N working servers have answered.
         setAutoStep(R.string.auto_step_test)
-        val earlyStop = if (settings.targetCount > 0) AutoEarlyStop(settings.targetCount) else null
-        autoEarlyStop = earlyStop
-        testAllRealPing(onlyGuids = candidateGuids.toHashSet())
-        val finished = CompletableDeferred<Unit>()
-        val watchers = mutableListOf<Job>()
-        // Started after testAllRealPing(), which is what switches isTesting on.
-        watchers += viewModelScope.launch {
-            uiState.first { !it.isTesting }
-            finished.complete(Unit)
-        }
-        earlyStop?.let { stop ->
-            watchers += viewModelScope.launch {
-                stop.reached.await()
-                finished.complete(Unit)
+        if (!runAutoTestRound(candidateGuids, settings.targetCount)) return null
+
+        // 4b) Optional: test the best three twice more and prefer the steadiest of them.
+        var verifiedGuid: String? = null
+        if (settings.verifyTop) {
+            val first = readTestDelays(candidateGuids)
+            val top = first.filterValues { it > 0L }.entries
+                .sortedBy { it.value }
+                .take(BestServerPicker.VERIFY_TOP)
+                .map { it.key }
+            if (top.size > 1) {
+                setAutoStep(R.string.auto_step_verify)
+                val samples = top.associateWith { mutableListOf(first.getValue(it)) }
+                repeat(BestServerPicker.VERIFY_ROUNDS) {
+                    if (!runAutoTestRound(top, 0)) return null
+                    val round = readTestDelays(top)
+                    top.forEach { guid -> samples.getValue(guid).add(round[guid] ?: -1L) }
+                }
+                verifiedGuid = BestServerPicker.pick(samples)
+                withContext(ioDispatcher) { BestServerPicker.restoreDelays(samples) }
             }
         }
-        try {
-            if (withTimeoutOrNull(AUTO_TEST_TIMEOUT_MS) { finished.await() } == null) {
-                cancelAllPing()
-                toastError(R.string.toast_failure)
-                return null
-            }
-            // Enough working servers: stop testing the rest. Finished results are already saved.
-            if (uiState.value.isTesting) cancelAllPing()
-        } finally {
-            autoEarlyStop = null
-            watchers.forEach { it.cancel() }
-        }
-        reloadJob?.join() // the reload started when a full test finishes must not overwrite later steps
 
         // 5) Sort by test result, then remove the invalid ones among the servers we tested.
         val groupId = uiState.value.selectedGroupId
@@ -1100,7 +1136,7 @@ class MainViewModel(
         setupGroupTab(forceRefresh = true).join()
 
         // 6) The fastest server = the lowest positive delay, read straight from storage.
-        val bestGuid = withContext(ioDispatcher) {
+        val bestGuid = verifiedGuid ?: withContext(ioDispatcher) {
             candidateGuids
                 .mapNotNull { guid ->
                     decodeAffiliationInfo(guid)?.testDelayMillis?.takeIf { it > 0L }?.let { guid to it }

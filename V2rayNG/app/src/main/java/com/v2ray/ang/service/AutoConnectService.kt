@@ -16,6 +16,8 @@ import com.v2ray.ang.dto.entities.SubscriptionCache
 import com.v2ray.ang.enums.NotificationChannelType
 import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.AppLocaleManager
+import com.v2ray.ang.handler.AutoConnectStatus
+import com.v2ray.ang.handler.BestServerPicker
 import com.v2ray.ang.handler.AutoConnectPrefs
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.helper.NotificationHelper
@@ -30,6 +32,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -66,6 +69,7 @@ class AutoConnectService : Service() {
     override fun onDestroy() {
         worker?.cancel()
         serviceJob.cancel()
+        if (!failed) AutoConnectStatus.publish(this, false, "") // idle again (cancelled or finished)
         super.onDestroy()
     }
 
@@ -83,10 +87,12 @@ class AutoConnectService : Service() {
         }
 
         val wasRunning = intent?.getBooleanExtra(EXTRA_WAS_RUNNING, false) == true
+        val skipUpdate = intent?.getBooleanExtra(EXTRA_SKIP_UPDATE, false) == true
         failed = false
+        AutoConnectStatus.publish(this, true, getString(R.string.auto_step_starting))
         runJob = serviceScope.launch {
             try {
-                runFlow(wasRunning)
+                runFlow(wasRunning, skipUpdate)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
@@ -100,7 +106,7 @@ class AutoConnectService : Service() {
         return START_NOT_STICKY
     }
 
-    private suspend fun runFlow(wasRunning: Boolean) {
+    private suspend fun runFlow(wasRunning: Boolean, skipUpdate: Boolean) {
         val settings = AutoConnectPrefs.load()
         val groupId = MmkvManager.decodeSettingsString(AppConfig.CACHE_SUBSCRIPTION_ID, "").orEmpty()
 
@@ -111,7 +117,7 @@ class AutoConnectService : Service() {
         }
 
         // 2) Update subscriptions (optional); a slow server must not block the flow.
-        if (settings.updateSubscription) updateSubscriptions(groupId)
+        if (settings.updateSubscription && !skipUpdate) updateSubscriptions(groupId)
 
         // 3) Servers of the chosen regions (all of them when none is chosen).
         val allGuids = if (groupId.isNotEmpty()) MmkvManager.decodeServerList(groupId) else MmkvManager.decodeAllServerList()
@@ -124,7 +130,26 @@ class AutoConnectService : Service() {
         }
 
         // 4) Real delay test; stops as soon as the first N working servers have answered.
-        runTest(candidates, settings.targetCount)
+        val firstResults = runTest(candidates, settings.targetCount)
+
+        // 4b) Optional: test the best three twice more and prefer the steadiest of them.
+        var verifiedGuid: String? = null
+        if (settings.verifyTop) {
+            val top = firstResults.filterValues { it > 0L }.entries
+                .sortedBy { it.value }
+                .take(BestServerPicker.VERIFY_TOP)
+                .map { it.key }
+            if (top.size > 1) {
+                notifyStep(R.string.auto_step_verify)
+                val samples = top.associateWith { mutableListOf(firstResults.getValue(it)) }
+                repeat(BestServerPicker.VERIFY_ROUNDS) {
+                    val round = runTest(top, 0, announce = false)
+                    top.forEach { guid -> samples.getValue(guid).add(round[guid] ?: -1L) }
+                }
+                verifiedGuid = BestServerPicker.pick(samples)
+                BestServerPicker.restoreDelays(samples)
+            }
+        }
 
         // 5) Sort by test result, then remove the invalid ones among the servers we tested.
         notifyStep(R.string.auto_step_sort)
@@ -134,7 +159,7 @@ class AutoConnectService : Service() {
         candidates.forEach { MmkvManager.removeInvalidServer(it) }
 
         // 6) Connect to the lowest positive delay.
-        val bestGuid = candidates
+        val bestGuid = verifiedGuid ?: candidates
             .mapNotNull { guid ->
                 MmkvManager.decodeServerAffiliationInfo(guid)?.testDelayMillis?.takeIf { it > 0L }?.let { guid to it }
             }
@@ -199,9 +224,11 @@ class AutoConnectService : Service() {
         withTimeoutOrNull(UPDATE_TIMEOUT_MS) { updated.await() }
     }
 
-    private suspend fun runTest(guids: List<String>, targetCount: Int) {
-        notifyStep(R.string.auto_step_test)
+    /** @return the delay of every server that answered (a value <= 0 means it failed). */
+    private suspend fun runTest(guids: List<String>, targetCount: Int, announce: Boolean = true): Map<String, Long> {
+        if (announce) notifyStep(R.string.auto_step_test)
         guids.forEach { MmkvManager.encodeServerTestDelayMillis(it, 0L) } // forget stale results
+        val results = ConcurrentHashMap<String, Long>()
         val done = CompletableDeferred<Unit>()
         val healthy = AtomicInteger(0)
         val testWorker = RealPingWorkerService(
@@ -209,15 +236,24 @@ class AutoConnectService : Service() {
             guids = guids,
             onEvent = { event ->
                 when (event) {
-                    is RealPingEvent.Progress -> NotificationHelper.notify(
-                        NotificationChannelType.CORE_TEST,
-                        this@AutoConnectService,
-                        getString(R.string.auto_step_test),
-                        event.text
-                    )
+                    is RealPingEvent.Progress -> {
+                        if (announce) {
+                            NotificationHelper.notify(
+                                NotificationChannelType.CORE_TEST,
+                                this@AutoConnectService,
+                                getString(R.string.auto_step_test),
+                                event.text
+                            )
+                            AutoConnectStatus.publish(
+                                this@AutoConnectService, true,
+                                "${getString(R.string.auto_step_test)} ${event.text}"
+                            )
+                        }
+                    }
 
                     is RealPingEvent.Result -> {
                         MmkvManager.encodeServerTestDelayMillis(event.guid, event.delayMillis)
+                        results[event.guid] = event.delayMillis
                         if (event.delayMillis > 0L && targetCount > 0 && healthy.incrementAndGet() >= targetCount) {
                             done.complete(Unit)
                         }
@@ -235,9 +271,11 @@ class AutoConnectService : Service() {
             testWorker.cancel() // also stops the rest of the tests once enough servers answered
             worker = null
         }
+        return results
     }
 
     private fun notifyStep(resId: Int) {
+        AutoConnectStatus.publish(this, true, getString(resId))
         NotificationHelper.notify(
             NotificationChannelType.CORE_TEST,
             this,
@@ -248,6 +286,7 @@ class AutoConnectService : Service() {
 
     private fun fail(message: String) {
         failed = true
+        AutoConnectStatus.publish(this, false, message)
         NotificationHelper.notify(
             NotificationChannelType.CORE_TEST,
             this,
@@ -258,6 +297,17 @@ class AutoConnectService : Service() {
 
     companion object {
         const val EXTRA_WAS_RUNNING = "wasRunning"
+        const val EXTRA_SKIP_UPDATE = "skipUpdate"
+
+        /** Starts the flow. Call it from the :daemon process (tile, shortcut), where the core state is known. */
+        fun start(context: Context) {
+            if (!AutoConnectStatus.read().running) {
+                AutoConnectStatus.publish(context, true, context.getString(R.string.auto_step_starting))
+            }
+            val intent = Intent(context, AutoConnectService::class.java)
+                .putExtra(EXTRA_WAS_RUNNING, com.v2ray.ang.core.CoreServiceManager.isRunning())
+            ContextCompat.startForegroundService(context, intent)
+        }
         private const val STOP_TIMEOUT_MS = 8_000L
         private const val AFTER_STOP_DELAY_MS = 800L
         private const val UPDATE_TIMEOUT_MS = 25_000L

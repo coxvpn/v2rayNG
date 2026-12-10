@@ -54,6 +54,14 @@ object CoreServiceManager {
     private var networkMonitor: NetworkMonitor? = null
     private val connectionTestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    // Optional "switch automatically if the connection drops": a slow health check while connected.
+    private val watchdogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var watchdogJob: kotlinx.coroutines.Job? = null
+    private const val WATCHDOG_GRACE_MS = 45_000L
+    private const val WATCHDOG_INTERVAL_MS = 30_000L
+    private const val WATCHDOG_MAX_FAILURES = 3
+    private const val WATCHDOG_COOLDOWN_MS = 3 * 60_000L
+
     @Volatile
     private var isReloading = false
 
@@ -179,6 +187,7 @@ object CoreServiceManager {
 
         if (!isReload) {
             MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
+            startWatchdog(service)
         }
         NotificationManager.startSpeedNotification()
         LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core started successfully")
@@ -191,6 +200,8 @@ object CoreServiceManager {
      */
     fun stopCoreLoop(): Boolean {
         connectionTestScope.coroutineContext.cancelChildren()
+        watchdogJob?.cancel()
+        watchdogJob = null
         val service = getService() ?: return false
 
         networkMonitor?.unregister()
@@ -224,6 +235,77 @@ object CoreServiceManager {
         }
 
         return true
+    }
+
+    /**
+     * While connected, checks the connection every 30 seconds. After three failed checks in a row (and
+     * only if the phone itself still has internet) it starts the "connect to the best server" flow.
+     */
+    private fun startWatchdog(service: Service) {
+        watchdogJob?.cancel()
+        watchdogJob = watchdogScope.launch {
+            var failures = 0
+            kotlinx.coroutines.delay(WATCHDOG_GRACE_MS)
+            while (true) {
+                kotlinx.coroutines.delay(WATCHDOG_INTERVAL_MS)
+                if (!com.v2ray.ang.handler.AutoConnectPrefs.load().autoSwitch ||
+                    !isRunning() || isReloading || !hasUnderlyingInternet(service)
+                ) {
+                    failures = 0
+                    continue
+                }
+                var time = -1L
+                try {
+                    time = coreController.measureDelay(SettingsManager.getDelayTestUrl())
+                } catch (_: Exception) {
+                }
+                if (time < 0L) {
+                    try {
+                        time = coreController.measureDelay(SettingsManager.getDelayTestUrl(true))
+                    } catch (_: Exception) {
+                    }
+                }
+                failures = if (time >= 0L) 0 else failures + 1
+                if (failures >= WATCHDOG_MAX_FAILURES) {
+                    failures = 0
+                    triggerAutoSwitch(service)
+                }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun hasUnderlyingInternet(service: Service): Boolean {
+        val cm = service.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        return cm.allNetworks.any { network ->
+            cm.getNetworkCapabilities(network)?.let {
+                it.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    !it.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)
+            } == true
+        }
+    }
+
+    private fun triggerAutoSwitch(service: Service) {
+        val last = MmkvManager.decodeSettingsString(AppConfig.PREF_AUTO_CONNECT_LAST_SWITCH, "0")?.toLongOrNull() ?: 0L
+        val now = System.currentTimeMillis()
+        if (now - last < WATCHDOG_COOLDOWN_MS) return
+        MmkvManager.encodeSettings(AppConfig.PREF_AUTO_CONNECT_LAST_SWITCH, now.toString())
+
+        val intent = Intent(service, com.v2ray.ang.service.AutoConnectService::class.java)
+            .putExtra(com.v2ray.ang.service.AutoConnectService.EXTRA_WAS_RUNNING, true)
+            .putExtra(com.v2ray.ang.service.AutoConnectService.EXTRA_SKIP_UPDATE, true) // recover fast
+        try {
+            androidx.core.content.ContextCompat.startForegroundService(service, intent)
+        } catch (e: Exception) {
+            // Newer Android versions may refuse to start it from the background: tell the user instead.
+            LogUtil.e(AppConfig.TAG, "StartCore-Manager: could not start the auto switch", e)
+            com.v2ray.ang.helper.NotificationHelper.notify(
+                com.v2ray.ang.enums.NotificationChannelType.CORE_TEST,
+                service,
+                service.getString(com.v2ray.ang.R.string.app_name),
+                service.getString(com.v2ray.ang.R.string.auto_switch_lost)
+            )
+        }
     }
 
     /**

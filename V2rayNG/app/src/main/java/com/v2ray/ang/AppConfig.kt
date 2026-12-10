@@ -27,6 +27,12 @@ object AppConfig {
     const val PREF_AUTO_CONNECT_REGIONS = "pref_auto_connect_regions"
     const val PREF_AUTO_CONNECT_COUNT = "pref_auto_connect_count"
     const val PREF_AUTO_CONNECT_UPDATE_SUB = "pref_auto_connect_update_sub"
+    const val PREF_AUTO_CONNECT_AUTO_SWITCH = "pref_auto_connect_auto_switch"
+    const val PREF_AUTO_CONNECT_VERIFY_TOP = "pref_auto_connect_verify_top"
+    const val PREF_AUTO_CONNECT_LAST_SWITCH = "pref_auto_connect_last_switch"
+    const val PREF_AUTO_CONNECT_STATUS_TEXT = "pref_auto_connect_status_text"
+    const val PREF_AUTO_CONNECT_STATUS_RUNNING = "pref_auto_connect_status_running"
+    const val PREF_AUTO_CONNECT_STATUS_TIME = "pref_auto_connect_status_time"
     const val PREF_BYPASS_APPS = "pref_bypass_apps"
     const val PREF_LOCAL_DNS_ENABLED = "pref_local_dns_enabled"
     const val PREF_FAKE_DNS_ENABLED = "pref_fake_dns_enabled"
@@ -108,6 +114,7 @@ object AppConfig {
     const val BROADCAST_ACTION_SERVICE = "$ANG_PACKAGE.action.service"
     const val BROADCAST_ACTION_ACTIVITY = "$ANG_PACKAGE.action.activity"
     const val BROADCAST_ACTION_WIDGET_CLICK = "$ANG_PACKAGE.action.widget.click"
+    const val BROADCAST_ACTION_AUTO_CONNECT = "$ANG_PACKAGE.action.auto_connect"
 
     /** Intent extras. */
     const val EXTRA_REFRESH_AFTER_IMPORT = "$ANG_PACKAGE.extra.REFRESH_AFTER_IMPORT"

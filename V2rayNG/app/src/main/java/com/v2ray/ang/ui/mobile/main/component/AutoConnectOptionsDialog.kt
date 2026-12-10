@@ -42,6 +42,8 @@ fun AutoConnectOptionsDialog(
     var regions by remember { mutableStateOf(state.settings.regions) }
     var count by remember { mutableIntStateOf(state.settings.targetCount) }
     var updateSub by remember { mutableStateOf(state.settings.updateSubscription) }
+    var autoSwitch by remember { mutableStateOf(state.settings.autoSwitch) }
+    var verifyTop by remember { mutableStateOf(state.settings.verifyTop) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -83,6 +85,34 @@ fun AutoConnectOptionsDialog(
                     Switch(checked = updateSub, onCheckedChange = null)
                 }
 
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { verifyTop = !verifyTop }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.auto_options_verify),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(checked = verifyTop, onCheckedChange = null)
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { autoSwitch = !autoSwitch }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.auto_options_auto_switch),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(checked = autoSwitch, onCheckedChange = null)
+                }
+
                 Text(
                     text = stringResource(R.string.auto_options_regions),
                     style = MaterialTheme.typography.titleSmall,
@@ -109,7 +139,7 @@ fun AutoConnectOptionsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(AutoConnectSettings(regions, count, updateSub)) }) {
+            TextButton(onClick = { onSave(AutoConnectSettings(regions, count, updateSub, autoSwitch, verifyTop)) }) {
                 Text(stringResource(R.string.auto_options_save))
             }
         },
